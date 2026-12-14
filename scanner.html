@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>QR Code Scanner</title>
+    <script
+      src="https://unpkg.com/html5-qrcode@2.3.9/html5-qrcode.min.js"
+      type="text/javascript"
+    ></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 16px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background-color: #d7e3fc;
+        color: #111827;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        min-height: 100vh;
+      }
+      h2 {
+        margin: 8px 0 12px;
+        font-size: 20px;
+        text-align: center;
+      }
+      #reader {
+        width: 100%;
+        max-width: 420px;
+        background: #000;
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      #status {
+        margin-top: 12px;
+        max-width: 420px;
+        text-align: center;
+        font-size: 14px;
+        color: #1f2937;
+      }
+      #error {
+        display: none;
+        margin-top: 12px;
+        padding: 12px;
+        max-width: 420px;
+        width: 100%;
+        background: #fee2e2;
+        color: #991b1b;
+        border: 1px solid #fca5a5;
+        border-radius: 8px;
+        font-size: 14px;
+      }
+      .btn-row {
+        margin-top: 16px;
+        display: flex;
+        gap: 10px;
+      }
+      button {
+        padding: 10px 20px;
+        font-size: 16px;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        font-weight: 600;
+      }
+      .btn-cancel {
+        background: #ef4444;
+        color: #fff;
+      }
+      .btn-retry {
+        display: none;
+        background: #10b981;
+        color: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Scan Top-up QR Code</h2>
+    <div id="reader"></div>
+    <div id="status">Starting camera...</div>
+    <div id="error"></div>
+    <div class="btn-row">
+      <button id="retryBtn" class="btn-retry" onclick="startScanner()">Retry</button>
+      <button class="btn-cancel" onclick="cancelScan()">Cancel</button>
+    </div>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const targetOrigin = params.get("origin") || "*";
+      const html5QrCode = new Html5Qrcode("reader", /* verbose= */ false);
+      let scanHandled = false;
+
+      function showError(msg) {
+        const errEl = document.getElementById("error");
+        errEl.textContent = msg;
+        errEl.style.display = "block";
+        document.getElementById("status").textContent = "";
+        document.getElementById("retryBtn").style.display = "inline-block";
+      }
+
+      function qrboxFunction(viewfinderWidth, viewfinderHeight) {
+        const minEdgeSize = Math.min(viewfinderWidth, viewfinderHeight);
+        const qrboxSize = Math.floor(minEdgeSize * 0.7);
+        return { width: qrboxSize, height: qrboxSize };
+      }
+
+      async function onScanSuccess(decodedText) {
+        if (scanHandled) return;
+        scanHandled = true;
+        document.getElementById("status").textContent = "QR code detected! Returning...";
+
+        try {
+          if (html5QrCode.isScanning) {
+            await html5QrCode.stop();
+          }
+        } catch (e) {
+          // Ignore stop errors before closing
+        }
+
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(
+            { type: "QR_SCANNED", decodedText: decodedText },
+            targetOrigin
+          );
+          window.close();
+        } else {
+          showError(
+            "Scanned: " +
+              decodedText +
+              " — but the parent ordering window was closed. Please return to the ordering app and try again."
+          );
+        }
+      }
+
+      function cancelScan() {
+        try {
+          if (html5QrCode.isScanning) {
+            html5QrCode.stop().catch(() => {});
+          }
+        } catch (e) {}
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage({ type: "QR_CANCELLED" }, targetOrigin);
+        }
+        window.close();
+      }
+
+      async function startScanner() {
+        scanHandled = false;
+        document.getElementById("error").style.display = "none";
+        document.getElementById("retryBtn").style.display = "none";
+        document.getElementById("status").textContent = "Starting camera...";
+
+        const primaryConfig = {
+          fps: 10,
+          qrbox: qrboxFunction,
+          aspectRatio: 1,
+          videoConstraints: {
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            facingMode: { ideal: "environment" },
+          },
+        };
+
+        const fallbackConfig = {
+          fps: 10,
+          qrbox: qrboxFunction,
+        };
+
+        try {
+          await html5QrCode.start(
+            { facingMode: "environment" },
+            primaryConfig,
+            onScanSuccess,
+            () => {}
+          );
+          document.getElementById("status").textContent = "Point camera at the QR code";
+        } catch (err) {
+          // Retry with minimal constraints if environment/1080p fails
+          try {
+            await html5QrCode.start(
+              { facingMode: "environment" },
+              fallbackConfig,
+              onScanSuccess,
+              () => {}
+            );
+            document.getElementById("status").textContent = "Point camera at the QR code";
+          } catch (fallbackErr) {
+            const name = fallbackErr && fallbackErr.name ? fallbackErr.name : "";
+            const message =
+              fallbackErr && fallbackErr.message ? fallbackErr.message : String(fallbackErr);
+            showError("Unable to start camera (" + (name || "Error") + "): " + message);
+          }
+        }
+      }
+
+      window.addEventListener("load", startScanner);
+    </script>
+  </body>
+</html>
